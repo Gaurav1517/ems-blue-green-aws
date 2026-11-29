@@ -1,14 +1,13 @@
-
 import AppRouter from './routes/AppRouter';
+import VersionBadge from './components/ui/VersionBadge';
 
 function App() {
-  return <AppRouter />;
+  return (
+    <>
+      <AppRouter />
+      <VersionBadge />
+    </>
+  );
 }
 
 export default App;
-
-//function App() {
- // return <h1>Hello World</h1>;
-//}
-
-//export default App;

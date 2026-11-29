@@ -1,0 +1,139 @@
+# BACKEND DEPLOY (Blue/Green)
+# Actions -> "Backend - Deploy" -> Run workflow -> version (v3, v4, ...)
+#   Job 1 deploy : build -> upload to S3 -> new launch template version -> new instance in the IDLE color
+#   Job 2 switch : waits for your approval, then ALB weights: idle 100 / live 0
+name: Backend - Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Backend version, e.g. v3"
+        required: true
+
+permissions:
+  id-token: write   # lets GitHub log in to AWS with the IAM role (no access keys)
+  contents: read
+
+concurrency: backend
+
+env:
+  AWS_REGION: ap-south-1
+  VERSION: ${{ inputs.version }}
+  BUCKET: ems-lab-artifacts-${{ vars.AWS_ACCOUNT_ID }}
+  LISTENER: ${{ vars.ALB_LISTENER_ARN }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    outputs:
+      idle: ${{ steps.color.outputs.idle }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 1. Build the backend artifact (code + production node_modules)
+        working-directory: backend
+        run: |
+          npm ci --omit=dev
+          tar -czf ../backend.tar.gz --exclude=./uploads .
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 2. Upload to S3 (stop if this version already exists)
+        run: |
+          KEY=backend/$VERSION/ems-backend-$VERSION.tar.gz
+          if aws s3 ls "s3://$BUCKET/$KEY"; then
+            echo "::error::$VERSION already exists in S3. Use a new version number."
+            exit 1
+          fi
+          aws s3 cp backend.tar.gz "s3://$BUCKET/$KEY"
+
+      - name: 3. Find the idle color (the target group with weight 0)
+        id: color
+        run: |
+          LIVE_TG=$(aws elbv2 describe-rules --listener-arn "$LISTENER" --output text \
+            --query 'Rules[?IsDefault] | [0].Actions[0].ForwardConfig.TargetGroups[?Weight==`100`].TargetGroupArn | [0]')
+          if [[ "$LIVE_TG" == *tg-blue* ]]; then IDLE=green; else IDLE=blue; fi
+          echo "Live: $LIVE_TG -> deploying to $IDLE"
+          echo "idle=$IDLE" >> "$GITHUB_OUTPUT"
+
+      - name: 4. New launch template version with the new artifact
+        run: |
+          LT=ems-lab-lt-backend-${{ steps.color.outputs.idle }}
+          sed -e "s|__APP_VERSION__|$VERSION|" \
+              -e "s|__ARTIFACT__|s3://$BUCKET/backend/$VERSION/ems-backend-$VERSION.tar.gz|" \
+              deploy/backend-user-data.tpl.sh > user-data.sh
+          NEW=$(aws ec2 create-launch-template-version --launch-template-name "$LT" --source-version '$Default' \
+            --version-description "$VERSION from GitHub Actions" \
+            --launch-template-data "{\"UserData\":\"$(base64 -w0 user-data.sh)\"}" \
+            --query LaunchTemplateVersion.VersionNumber --output text)
+          aws ec2 modify-launch-template --launch-template-name "$LT" --default-version "$NEW"
+          echo "$LT default version is now $NEW"
+          echo "LT_VERSION=$NEW" >> "$GITHUB_ENV"
+
+      - name: 5. Replace the idle instance (it has no users, so no downtime)
+        run: |
+          ASG=ems-lab-asg-${{ steps.color.outputs.idle }}
+          RUNNING=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG" \
+            --query 'AutoScalingGroups[0].DesiredCapacity' --output text)
+          aws autoscaling update-auto-scaling-group --auto-scaling-group-name "$ASG" \
+            --min-size 1 --desired-capacity 1 --max-size 2 --no-new-instances-protected-from-scale-in
+          if [ "$RUNNING" -gt 0 ]; then
+            # an old instance exists: swap it for one on the new launch template version
+            aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG" \
+              --preferences '{"MinHealthyPercentage":0,"SkipMatching":true,"ScaleInProtectedInstances":"Refresh"}'
+          fi
+
+      - name: 6. Wait until the new instance is healthy (max 20 min)
+        run: |
+          ASG=ems-lab-asg-${{ steps.color.outputs.idle }}
+          TG=$(aws elbv2 describe-target-groups --names "ems-lab-tg-${{ steps.color.outputs.idle }}" \
+            --query 'TargetGroups[0].TargetGroupArn' --output text)
+          for i in $(seq 1 80); do
+            NEW_ID=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG" --output text \
+              --query "AutoScalingGroups[0].Instances[?LaunchTemplate.Version=='$LT_VERSION' && LifecycleState=='InService'].InstanceId")
+            STATE=$(aws elbv2 describe-target-health --target-group-arn "$TG" \
+              --query 'TargetHealthDescriptions[].TargetHealth.State' --output text)
+            echo "new instance: ${NEW_ID:-starting}  target group: ${STATE:-empty}"
+            if [ -n "$NEW_ID" ] && [ "$STATE" = "healthy" ]; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::Not healthy after 20 min. Check /var/log/cloud-init-output.log via Session Manager."
+          exit 1
+
+      - name: 7. Point the X-Release test header at the idle color
+        run: |
+          IDLE=${{ steps.color.outputs.idle }}
+          RULE=$(aws elbv2 describe-rules --listener-arn "$LISTENER" --query "Rules[?Priority=='10'].RuleArn | [0]" --output text)
+          TG=$(aws elbv2 describe-target-groups --names "ems-lab-tg-$IDLE" --query 'TargetGroups[0].TargetGroupArn' --output text)
+          aws elbv2 modify-rule --rule-arn "$RULE" \
+            --conditions "Field=http-header,HttpHeaderConfig={HttpHeaderName=X-Release,Values=[$IDLE]}" \
+            --actions "Type=forward,TargetGroupArn=$TG"
+          echo "Test before approving: curl.exe -s -H \"X-Release: $IDLE\" https://ems.gauravchauhan.site/api/health" >> "$GITHUB_STEP_SUMMARY"
+
+  switch:
+    needs: deploy
+    runs-on: ubuntu-latest
+    environment: production   # pauses here until you click "Approve"
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Switch API traffic to the new color
+        run: |
+          NEW=${{ needs.deploy.outputs.idle }}
+          if [ "$NEW" = blue ]; then OLD=green; else OLD=blue; fi
+          NEW_TG=$(aws elbv2 describe-target-groups --names "ems-lab-tg-$NEW" --query 'TargetGroups[0].TargetGroupArn' --output text)
+          OLD_TG=$(aws elbv2 describe-target-groups --names "ems-lab-tg-$OLD" --query 'TargetGroups[0].TargetGroupArn' --output text)
+          aws elbv2 modify-listener --listener-arn "$LISTENER" --default-actions \
+            "[{\"Type\":\"forward\",\"ForwardConfig\":{\"TargetGroups\":[{\"TargetGroupArn\":\"$NEW_TG\",\"Weight\":100},{\"TargetGroupArn\":\"$OLD_TG\",\"Weight\":0}]}}]"
+          echo "API is now on $NEW ($VERSION). $OLD is still running for rollback." >> "$GITHUB_STEP_SUMMARY"

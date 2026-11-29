@@ -1,0 +1,60 @@
+#!/bin/bash
+# ems-lab backend bootstrap (Blue, v1). EC2 runs this once, as root, on first boot.
+# Boot log: /var/log/cloud-init-output.log    App log: journalctl -u ems-backend
+# No secrets in this file: user data is readable by anyone with ec2:DescribeInstanceAttribute.
+set -euo pipefail
+
+APP_VERSION=v1
+ARTIFACT=s3://ems-lab-artifacts-505947591703/backend/v1/ems-backend-v1.tar.gz
+REGION=ap-south-1
+
+echo "== 1/5 Node.js 22 (Amazon Linux repo, reached through the S3 gateway endpoint)"
+dnf install -y nodejs22 || dnf install -y nodejs20
+NODE_BIN=$(command -v node-22 || command -v node-20 || command -v node)
+"$NODE_BIN" --version
+
+echo "== 2/5 app user + artifact $ARTIFACT"
+useradd --system --home-dir /opt/ems --shell /sbin/nologin ems || true
+mkdir -p /opt/ems/backend/uploads
+aws s3 cp "$ARTIFACT" /tmp/backend.tar.gz --region "$REGION" --only-show-errors
+tar -xzf /tmp/backend.tar.gz -C /opt/ems/backend
+rm -f /tmp/backend.tar.gz
+
+echo "== 3/5 launcher: secrets go into process memory only, never to disk"
+cat > /opt/ems/launch.js <<'EOF'
+// Loads the ems-lab/* secrets from Secrets Manager into process.env, then runs the app.
+// Usage (from /opt/ems/backend): node /opt/ems/launch.js [script]   default: server.js
+const { execFileSync } = require('child_process');
+for (const id of ['ems-lab/app-db', 'ems-lab/jwt']) {
+    const out = execFileSync('aws', ['secretsmanager', 'get-secret-value', '--secret-id', id,
+        '--region', 'ap-south-1', '--query', 'SecretString', '--output', 'text']);
+    Object.assign(process.env, JSON.parse(out));
+}
+require(require('path').resolve(process.argv[2] || 'server.js'));
+EOF
+chown -R ems:ems /opt/ems
+
+echo "== 4/5 systemd service"
+cat > /etc/systemd/system/ems-backend.service <<EOF
+[Unit]
+Description=EMS backend API ($APP_VERSION)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=ems
+WorkingDirectory=/opt/ems/backend
+Environment=NODE_ENV=production PORT=5000 APP_VERSION=$APP_VERSION JWT_EXPIRES_IN=1d HOME=/opt/ems
+ExecStart=$NODE_BIN /opt/ems/launch.js server.js
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+echo "== 5/5 start"
+systemctl daemon-reload
+systemctl enable --now ems-backend
+echo "== bootstrap done ($APP_VERSION)"

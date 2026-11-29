@@ -1,0 +1,61 @@
+# BACKEND ROLLBACK
+# Actions -> "Backend - Rollback" -> Run workflow -> type ROLLBACK
+# Sends API traffic back to the other color. If that color was scaled to 0, it is started first (~5 min).
+name: Backend - Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type ROLLBACK"
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: backend
+
+env:
+  AWS_REGION: ap-south-1
+  LISTENER: ${{ vars.ALB_LISTENER_ARN }}
+
+jobs:
+  rollback:
+    if: inputs.confirm == 'ROLLBACK'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 1. Find live and previous color
+        run: |
+          LIVE_TG=$(aws elbv2 describe-rules --listener-arn "$LISTENER" --output text \
+            --query 'Rules[?IsDefault] | [0].Actions[0].ForwardConfig.TargetGroups[?Weight==`100`].TargetGroupArn | [0]')
+          if [[ "$LIVE_TG" == *tg-blue* ]]; then echo "LIVE=blue" >> "$GITHUB_ENV"; echo "BACK=green" >> "$GITHUB_ENV"
+          else echo "LIVE=green" >> "$GITHUB_ENV"; echo "BACK=blue" >> "$GITHUB_ENV"; fi
+
+      - name: 2. Make sure the previous color is running and healthy
+        run: |
+          ASG=ems-lab-asg-$BACK
+          TG=$(aws elbv2 describe-target-groups --names "ems-lab-tg-$BACK" --query 'TargetGroups[0].TargetGroupArn' --output text)
+          aws autoscaling update-auto-scaling-group --auto-scaling-group-name "$ASG" --min-size 1 --desired-capacity 1 --max-size 2
+          for i in $(seq 1 80); do
+            STATE=$(aws elbv2 describe-target-health --target-group-arn "$TG" \
+              --query 'TargetHealthDescriptions[].TargetHealth.State' --output text)
+            echo "tg-$BACK: ${STATE:-starting}"
+            if [ "$STATE" = "healthy" ]; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::tg-$BACK not healthy after 20 min"
+          exit 1
+
+      - name: 3. Switch API traffic back
+        run: |
+          BACK_TG=$(aws elbv2 describe-target-groups --names "ems-lab-tg-$BACK" --query 'TargetGroups[0].TargetGroupArn' --output text)
+          LIVE_TG=$(aws elbv2 describe-target-groups --names "ems-lab-tg-$LIVE" --query 'TargetGroups[0].TargetGroupArn' --output text)
+          aws elbv2 modify-listener --listener-arn "$LISTENER" --default-actions \
+            "[{\"Type\":\"forward\",\"ForwardConfig\":{\"TargetGroups\":[{\"TargetGroupArn\":\"$BACK_TG\",\"Weight\":100},{\"TargetGroupArn\":\"$LIVE_TG\",\"Weight\":0}]}}]"
+          echo "API rolled back: $LIVE -> $BACK" >> "$GITHUB_STEP_SUMMARY"

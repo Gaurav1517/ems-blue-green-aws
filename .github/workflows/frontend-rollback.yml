@@ -1,0 +1,44 @@
+# FRONTEND ROLLBACK
+# Actions -> "Frontend - Rollback" -> Run workflow -> type ROLLBACK
+# The previous build is still in the other S3 folder, so rollback = switch the origin path back.
+name: Frontend - Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type ROLLBACK"
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: frontend
+
+env:
+  AWS_REGION: ap-south-1
+  DIST: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+
+jobs:
+  rollback:
+    if: inputs.confirm == 'ROLLBACK'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Switch CloudFront back to the other folder + clear the cache
+        run: |
+          aws cloudfront get-distribution-config --id "$DIST" > dist.json
+          ETAG=$(jq -r .ETag dist.json)
+          LIVE=$(jq -r '.DistributionConfig.Origins.Items[] | select(.DomainName | startswith("ems-lab-frontend")) | .OriginPath' dist.json)
+          if [ "$LIVE" = "/blue" ]; then BACK=/green; else BACK=/blue; fi
+          jq --arg path "$BACK" '.DistributionConfig
+            | (.Origins.Items[] | select(.DomainName | startswith("ems-lab-frontend")) | .OriginPath) = $path' dist.json > config.json
+          aws cloudfront update-distribution --id "$DIST" --if-match "$ETAG" --distribution-config file://config.json > /dev/null
+          aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/*"
+          aws cloudfront wait distribution-deployed --id "$DIST"
+          echo "Frontend rolled back: $LIVE -> $BACK" >> "$GITHUB_STEP_SUMMARY"

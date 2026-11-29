@@ -11,7 +11,7 @@ const sendWelcomeEmail = async(employee, temporaryPassword) => {
     const name = `${employee.first_name} ${employee.last_name}`;
     const template = welcomeTemplate(name, employee.email, temporaryPassword);
     await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: transporter.FROM,
         to: employee.email,
         subject: template.subject,
         html: template.html,
@@ -23,7 +23,7 @@ const sendPasswordResetEmail = async(employee, temporaryPassword) => {
     const name = `${employee.first_name} ${employee.last_name}`;
     const template = passwordResetTemplate(name, temporaryPassword);
     await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: transporter.FROM,
         to: employee.email,
         subject: template.subject,
         html: template.html,
@@ -35,7 +35,7 @@ const sendAccountDeactivatedEmail = async(employee) => {
     const name = `${employee.first_name} ${employee.last_name}`;
     const template = accountDeactivatedTemplate(name);
     await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: transporter.FROM,
         to: employee.email,
         subject: template.subject,
         html: template.html,
@@ -46,7 +46,7 @@ const sendAccountDeactivatedEmail = async(employee) => {
 const sendLeaveApprovedEmail = async(employee, leave) => {
     const name = `${employee.first_name} ${employee.last_name}`;
     await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: transporter.FROM,
         to: employee.email,
         subject: 'Leave Approved',
         html: `
@@ -62,7 +62,7 @@ const sendLeaveApprovedEmail = async(employee, leave) => {
 const sendLeaveRejectedEmail = async(employee, leave) => {
     const name = `${employee.first_name} ${employee.last_name}`;
     await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: transporter.FROM,
         to: employee.email,
         subject: 'Leave Rejected',
         html: `
@@ -76,7 +76,7 @@ const sendLeaveRejectedEmail = async(employee, leave) => {
 const sendPayslipEmail = async(employee, payroll) => {
     const name = `${employee.first_name} ${employee.last_name}`;
     await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: transporter.FROM,
         to: employee.email,
         subject: 'Payslip',
         html: `
@@ -95,7 +95,7 @@ const sendForgotPasswordEmail = async(employee, resetLink) => {
     const name = `${employee.first_name} ${employee.last_name}`;
     const template = forgotPasswordTemplate(name, resetLink);
     await transporter.sendMail({
-        from: process.env.EMAIL_USER,
+        from: transporter.FROM,
         to: employee.email,
         subject: template.subject,
         html: template.html,

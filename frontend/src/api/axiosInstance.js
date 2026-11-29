@@ -2,7 +2,8 @@ import axios from 'axios';
 
 // This is your backend base URL
 const axiosInstance = axios.create({
-    baseURL: 'http://localhost:3000/api',
+    // relative path: same domain locally (vite/nginx proxy) and on AWS (CloudFront /api/* -> ALB)
+    baseURL: import.meta.env.VITE_API_URL || '/api',
     headers: {
         'Content-Type': 'application/json',
     },

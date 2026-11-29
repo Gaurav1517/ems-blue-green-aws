@@ -1,0 +1,82 @@
+# FRONTEND DEPLOY (Blue/Green)
+# Actions -> "Frontend - Deploy" -> Run workflow -> version (v3, v4, ...)
+#   Job 1 deploy : build -> upload to the IDLE S3 folder (the live folder is never touched)
+#   Job 2 switch : waits for your approval, then CloudFront origin path -> idle folder + invalidation
+name: Frontend - Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Frontend version, e.g. v3"
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: frontend
+
+env:
+  AWS_REGION: ap-south-1
+  BUCKET: ems-lab-frontend-${{ vars.AWS_ACCOUNT_ID }}
+  DIST: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    outputs:
+      idle: ${{ steps.color.outputs.idle }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 1. Find the idle folder (the one CloudFront is NOT serving)
+        id: color
+        run: |
+          LIVE=$(aws cloudfront get-distribution-config --id "$DIST" --output text \
+            --query "DistributionConfig.Origins.Items[?starts_with(DomainName, 'ems-lab-frontend')].OriginPath | [0]")
+          if [ "$LIVE" = "/blue" ]; then IDLE=green; else IDLE=blue; fi
+          echo "Live folder: $LIVE -> deploying to /$IDLE"
+          echo "idle=$IDLE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 2. Build (the badge shows version + color)
+        working-directory: frontend
+        run: npm ci && npm run build
+        env:
+          VITE_APP_VERSION: ${{ inputs.version }}
+          VITE_APP_COLOR: ${{ steps.color.outputs.idle }}
+
+      - name: 3. Upload to the idle folder
+        run: aws s3 sync frontend/dist "s3://$BUCKET/${{ steps.color.outputs.idle }}/" --delete
+
+  switch:
+    needs: deploy
+    runs-on: ubuntu-latest
+    environment: production   # pauses here until you click "Approve"
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Switch CloudFront to the new folder + clear the cache
+        run: |
+          NEW=${{ needs.deploy.outputs.idle }}
+          aws cloudfront get-distribution-config --id "$DIST" > dist.json
+          ETAG=$(jq -r .ETag dist.json)
+          jq --arg path "/$NEW" '.DistributionConfig
+            | (.Origins.Items[] | select(.DomainName | startswith("ems-lab-frontend")) | .OriginPath) = $path' dist.json > config.json
+          aws cloudfront update-distribution --id "$DIST" --if-match "$ETAG" --distribution-config file://config.json > /dev/null
+          aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/*"
+          echo "Waiting for CloudFront to deploy (about 3-5 min)..."
+          aws cloudfront wait distribution-deployed --id "$DIST"
+          echo "Frontend is now served from /$NEW (${{ inputs.version }})" >> "$GITHUB_STEP_SUMMARY"
