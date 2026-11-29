@@ -15,8 +15,8 @@ dist/
 build/
 dist-ssr/
 
-# Uploads (backend)
-uploads/
+# Uploaded files (backend runtime data only; frontend/src/pages/uploads is source code)
+/backend/uploads/
 
 # OS files
 .DS_Store

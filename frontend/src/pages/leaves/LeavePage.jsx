@@ -85,19 +85,6 @@ const LeavePage = () => {
             }
             setLeaves(res.data.data || []);
             setMeta(res.data.meta || {});
-
-            if (view === 'my') {
-                const today = new Date().toISOString().split('T')[0];
-                const todayRecord = res.data.data && res.data.data.find(r => {
-                    const recordDate = new Date(r.clock_in || r.createdAt).toISOString().split('T')[0];
-                    return recordDate === today;
-                });
-                if (todayRecord && todayRecord.clock_in && !todayRecord.clock_out) {
-                    setClockedIn(true);
-                } else {
-                    setClockedIn(false);
-                }
-            }
         } catch (err) {
             console.error('Failed to fetch leaves:', err);
         } finally {
