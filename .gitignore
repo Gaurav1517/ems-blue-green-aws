@@ -24,3 +24,5 @@ uploads/
 # IDE files
 .vscode/
 .idea/
+# Test coverage reports
+coverage/

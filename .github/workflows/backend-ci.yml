@@ -1,0 +1,93 @@
+# BACKEND CI: lint + unit tests + API tests (real MySQL) + coverage + security checks.
+# Runs on every push / pull request that touches the backend, and as the first job of "Backend - Deploy".
+name: Backend - CI
+
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", "deploy/**", ".github/workflows/backend-*.yml"]
+  pull_request:
+    paths: ["backend/**", "deploy/**", ".github/workflows/backend-*.yml"]
+  workflow_call:   # lets backend-deploy.yml run this before deploying
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: a failing command inside a pipe (| tee) still fails the step
+    working-directory: backend
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: ESLint (errors fail the build, warnings are only shown)
+        run: npm run lint
+
+  test:
+    runs-on: ubuntu-latest
+    # a throwaway MySQL 8.4 (same major version as RDS) just for the API tests
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: employee_db
+          MYSQL_USER: ems_app
+          MYSQL_PASSWORD: ci-app-password
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-root-password"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # test-only values, not real secrets
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_NAME: employee_db
+      DB_USER: ems_app
+      DB_PASSWORD: ci-app-password
+      JWT_SECRET: ci-only-jwt-secret
+      JWT_EXPIRES_IN: 1h
+      SEED_PASSWORD: Ci-Test-Password-1
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Seed the test database
+        run: node seed.js
+      - name: Unit + API tests with coverage (fails below 50% line coverage)
+        run: npm run test:coverage | tee test-output.txt
+      - name: Coverage report in the run summary
+        if: always()
+        run: |
+          echo '### Backend test coverage' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          sed -n '/start of coverage report/,/end of coverage report/p' test-output.txt | sed 's/^ℹ //' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: backend/coverage/
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit (fails on CRITICAL vulnerabilities in production dependencies)
+        run: npm audit --omit=dev --audit-level=critical
+      - name: ShellCheck the EC2 user-data scripts (fails on errors)
+        working-directory: deploy
+        run: shellcheck --severity=error *.sh

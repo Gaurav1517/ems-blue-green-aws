@@ -1,5 +1,6 @@
 # BACKEND DEPLOY (Blue/Green)
 # Actions -> "Backend - Deploy" -> Run workflow -> version (v3, v4, ...)
+#   Job 0 ci     : lint + unit/API tests + coverage + security (backend-ci.yml)
 #   Job 1 deploy : build -> upload to S3 -> new launch template version -> new instance in the IDLE color
 #   Job 2 switch : waits for your approval, then ALB weights: idle 100 / live 0
 name: Backend - Deploy
@@ -24,7 +25,12 @@ env:
   LISTENER: ${{ vars.ALB_LISTENER_ARN }}
 
 jobs:
+  # 0. Lint, tests, coverage and security checks (backend-ci.yml). Nothing deploys if any of them fail.
+  ci:
+    uses: ./.github/workflows/backend-ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-latest
     outputs:
       idle: ${{ steps.color.outputs.idle }}

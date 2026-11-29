@@ -1,5 +1,6 @@
 # FRONTEND DEPLOY (Blue/Green)
 # Actions -> "Frontend - Deploy" -> Run workflow -> version (v3, v4, ...)
+#   Job 0 ci     : lint + unit tests + coverage + build + security (frontend-ci.yml)
 #   Job 1 deploy : build -> upload to the IDLE S3 folder (the live folder is never touched)
 #   Job 2 switch : waits for your approval, then CloudFront origin path -> idle folder + invalidation
 name: Frontend - Deploy
@@ -23,7 +24,12 @@ env:
   DIST: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
 
 jobs:
+  # 0. Lint, tests, coverage, build and security checks (frontend-ci.yml). Nothing deploys if any of them fail.
+  ci:
+    uses: ./.github/workflows/frontend-ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-latest
     outputs:
       idle: ${{ steps.color.outputs.idle }}
