@@ -23,7 +23,8 @@ env:
   AWS_REGION: ap-south-1
   ROLE: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ems-lab-gha-terraform
   STATE_BUCKET: ems-lab-tfstate-${{ vars.AWS_ACCOUNT_ID }}
-  TF_VAR_ses_test_recipient: ${{ vars.SES_TEST_RECIPIENT }}
+  # JSON list, e.g. ["a@gmail.com","b@gmail.com"]; only needed while SES is in the sandbox
+  TF_VAR_ses_test_recipients: ${{ vars.SES_TEST_RECIPIENTS || '[]' }}
   TF_IN_AUTOMATION: "true"
 
 defaults:

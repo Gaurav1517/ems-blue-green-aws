@@ -53,10 +53,11 @@ resource "aws_route53_record" "dmarc" {
   records = ["v=DMARC1; p=none;"]
 }
 
-# In the sandbox SES only delivers to verified addresses
+# In the sandbox SES only delivers to verified addresses.
+# AWS mails each address a link; the owner must click it once.
 resource "aws_sesv2_email_identity" "recipient" {
-  count          = var.test_recipient == "" ? 0 : 1
-  email_identity = var.test_recipient
+  for_each       = toset(var.test_recipients)
+  email_identity = each.value
 }
 
 # SMTP credentials = an IAM user that may only send as no-reply@

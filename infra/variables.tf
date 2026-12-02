@@ -48,10 +48,10 @@ variable "allowed_countries" {
   default = ["IN"]
 }
 
-variable "ses_test_recipient" {
-  description = "Email to verify while SES is in the sandbox. Empty = skip. Set as TF_VAR_ses_test_recipient, not in Git."
-  type        = string
-  default     = ""
+variable "ses_test_recipients" {
+  description = "Emails to verify while SES is in the sandbox. Comes from the GitHub variable SES_TEST_RECIPIENTS, not from Git."
+  type        = list(string)
+  default     = []
 }
 
 variable "github_repo" {

@@ -18,6 +18,6 @@ variable "zone_id" {
   type = string
 }
 
-variable "test_recipient" {
-  type = string
+variable "test_recipients" {
+  type = list(string)
 }

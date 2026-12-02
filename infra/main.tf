@@ -38,12 +38,12 @@ module "database" {
 module "email" {
   source = "./modules/email"
 
-  project        = var.project
-  region         = var.region
-  account_id     = local.account_id
-  domain_name    = var.domain_name
-  zone_id        = data.aws_route53_zone.main.zone_id
-  test_recipient = var.ses_test_recipient
+  project         = var.project
+  region          = var.region
+  account_id      = local.account_id
+  domain_name     = var.domain_name
+  zone_id         = data.aws_route53_zone.main.zone_id
+  test_recipients = var.ses_test_recipients
 }
 
 module "backend" {
