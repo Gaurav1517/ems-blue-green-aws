@@ -67,7 +67,7 @@ terraform plan
 ## GitHub settings (once)
 
 - Variable `AWS_ACCOUNT_ID`. This is the only one needed: the workflows build the role ARNs from it and find the ALB listener and the CloudFront distribution by name.
-- Optional variable `SES_TEST_RECIPIENTS`: a JSON list like `["a@gmail.com","b@gmail.com"]`. While SES is in the sandbox, only these addresses get mail (each owner clicks AWS's verification link once). Not needed after SES production access.
+- Optional variable `SES_TEST_RECIPIENTS`: emails separated by commas, like `a@gmail.com,b@gmail.com` (no quotes, no brackets). While SES is in the sandbox, only these addresses get mail (each owner clicks AWS's verification link once). Not needed after SES production access.
 - Environment `production`, with you as the required reviewer. It's the approval gate for apply and for the switches.
 - You can delete the old variables `AWS_ROLE_ARN`, `ALB_LISTENER_ARN` and `CLOUDFRONT_DISTRIBUTION_ID`, which nothing uses any more.
 

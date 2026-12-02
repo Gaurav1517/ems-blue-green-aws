@@ -23,8 +23,9 @@ env:
   AWS_REGION: ap-south-1
   ROLE: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ems-lab-gha-terraform
   STATE_BUCKET: ems-lab-tfstate-${{ vars.AWS_ACCOUNT_ID }}
-  # JSON list, e.g. ["a@gmail.com","b@gmail.com"]; only needed while SES is in the sandbox
-  TF_VAR_ses_test_recipients: ${{ vars.SES_TEST_RECIPIENTS || '[]' }}
+  # Optional, only while SES is in the sandbox: plain emails separated by commas,
+  # e.g. a@gmail.com,b@gmail.com (no quotes, no brackets)
+  RECIPIENTS: ${{ vars.SES_TEST_RECIPIENTS }}
   TF_IN_AUTOMATION: "true"
 
 defaults:
@@ -73,6 +74,8 @@ jobs:
       - name: Plan
         id: plan
         run: |
+          # "a@x.com, b@y.com" -> ["a@x.com","b@y.com"] (empty variable -> [])
+          export TF_VAR_ses_test_recipients=$(jq -cn --arg s "$RECIPIENTS" '$s | split(",") | map(gsub(" "; "")) | map(select(. != ""))')
           terraform init -input=false -backend-config="bucket=$STATE_BUCKET"
           terraform plan -input=false -no-color | tee plan.txt
           if grep -q "No changes." plan.txt; then
@@ -107,6 +110,8 @@ jobs:
       # values, and artifacts of a public repo can be downloaded by anyone.
       - name: Apply
         run: |
+          # "a@x.com, b@y.com" -> ["a@x.com","b@y.com"] (empty variable -> [])
+          export TF_VAR_ses_test_recipients=$(jq -cn --arg s "$RECIPIENTS" '$s | split(",") | map(gsub(" "; "")) | map(select(. != ""))')
           terraform init -input=false -backend-config="bucket=$STATE_BUCKET"
           terraform apply -input=false -no-color -auto-approve
           echo "Applied. App: $(terraform output -raw app_url)" >> "$GITHUB_STEP_SUMMARY"
