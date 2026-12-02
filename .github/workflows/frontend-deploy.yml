@@ -1,5 +1,5 @@
 # FRONTEND DEPLOY (Blue/Green)
-# Actions -> "Frontend - Deploy" -> Run workflow -> version (v3, v4, ...)
+# Actions -> "Frontend - Deploy" -> Run workflow -> version (v1 on a new stack, then v2, v3, ...)
 #   Job 0 ci     : lint + unit tests + coverage + build + security (frontend-ci.yml)
 #   Job 1 deploy : build -> upload to the IDLE S3 folder (the live folder is never touched)
 #   Job 2 switch : waits for your approval, then CloudFront origin path -> idle folder + invalidation
@@ -21,7 +21,8 @@ concurrency: frontend
 env:
   AWS_REGION: ap-south-1
   BUCKET: ems-lab-frontend-${{ vars.AWS_ACCOUNT_ID }}
-  DIST: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+  ROLE: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ems-lab-gha-deploy
+  APP_DOMAIN: ems.gauravchauhan.site
 
 jobs:
   # 0. Lint, tests, coverage, build and security checks (frontend-ci.yml). Nothing deploys if any of them fail.
@@ -38,8 +39,14 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.ROLE }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Find the CloudFront distribution (by domain, so a rebuilt stack needs no new GitHub variables)
+        run: |
+          DIST=$(aws cloudfront list-distributions --output text \
+            --query "DistributionList.Items[?Aliases.Items[0]=='$APP_DOMAIN'].Id | [0]")
+          echo "DIST=$DIST" >> "$GITHUB_ENV"
 
       - name: 1. Find the idle folder (the one CloudFront is NOT serving)
         id: color
@@ -71,8 +78,14 @@ jobs:
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.ROLE }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Find the CloudFront distribution (by domain, so a rebuilt stack needs no new GitHub variables)
+        run: |
+          DIST=$(aws cloudfront list-distributions --output text \
+            --query "DistributionList.Items[?Aliases.Items[0]=='$APP_DOMAIN'].Id | [0]")
+          echo "DIST=$DIST" >> "$GITHUB_ENV"
 
       - name: Switch CloudFront to the new folder + clear the cache
         run: |

@@ -18,7 +18,8 @@ concurrency: frontend
 
 env:
   AWS_REGION: ap-south-1
-  DIST: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+  ROLE: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ems-lab-gha-deploy
+  APP_DOMAIN: ems.gauravchauhan.site
 
 jobs:
   rollback:
@@ -27,8 +28,14 @@ jobs:
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.ROLE }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Find the CloudFront distribution (by domain, so a rebuilt stack needs no new GitHub variables)
+        run: |
+          DIST=$(aws cloudfront list-distributions --output text \
+            --query "DistributionList.Items[?Aliases.Items[0]=='$APP_DOMAIN'].Id | [0]")
+          echo "DIST=$DIST" >> "$GITHUB_ENV"
 
       - name: Switch CloudFront back to the other folder + clear the cache
         run: |

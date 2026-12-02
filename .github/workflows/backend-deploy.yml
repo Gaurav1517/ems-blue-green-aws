@@ -1,5 +1,5 @@
 # BACKEND DEPLOY (Blue/Green)
-# Actions -> "Backend - Deploy" -> Run workflow -> version (v3, v4, ...)
+# Actions -> "Backend - Deploy" -> Run workflow -> version (v1 on a new stack, then v2, v3, ...)
 #   Job 0 ci     : lint + unit/API tests + coverage + security (backend-ci.yml)
 #   Job 1 deploy : build -> upload to S3 -> new launch template version -> new instance in the IDLE color
 #   Job 2 switch : waits for your approval, then ALB weights: idle 100 / live 0
@@ -22,7 +22,7 @@ env:
   AWS_REGION: ap-south-1
   VERSION: ${{ inputs.version }}
   BUCKET: ems-lab-artifacts-${{ vars.AWS_ACCOUNT_ID }}
-  LISTENER: ${{ vars.ALB_LISTENER_ARN }}
+  ROLE: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ems-lab-gha-deploy
 
 jobs:
   # 0. Lint, tests, coverage and security checks (backend-ci.yml). Nothing deploys if any of them fail.
@@ -49,8 +49,15 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.ROLE }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Find the ALB listener (by name, so a rebuilt stack needs no new GitHub variables)
+        run: |
+          LB=$(aws elbv2 describe-load-balancers --names ems-lab-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+          LISTENER=$(aws elbv2 describe-listeners --load-balancer-arn "$LB" --output text \
+            --query 'Listeners[?Port==`443`].ListenerArn | [0]')
+          echo "LISTENER=$LISTENER" >> "$GITHUB_ENV"
 
       - name: 2. Upload to S3 (stop if this version already exists)
         run: |
@@ -111,7 +118,7 @@ jobs:
             if [ -n "$NEW_ID" ] && [ "$STATE" = "healthy" ]; then exit 0; fi
             sleep 15
           done
-          echo "::error::Not healthy after 20 min. Check /var/log/cloud-init-output.log via Session Manager."
+          echo "::error::Not healthy after 20 min. First release on a new stack? The DB user must exist (infra/README step 3). Otherwise check /var/log/cloud-init-output.log via Session Manager."
           exit 1
 
       - name: 7. Point the X-Release test header at the idle color
@@ -131,8 +138,15 @@ jobs:
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.ROLE }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Find the ALB listener (by name, so a rebuilt stack needs no new GitHub variables)
+        run: |
+          LB=$(aws elbv2 describe-load-balancers --names ems-lab-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+          LISTENER=$(aws elbv2 describe-listeners --load-balancer-arn "$LB" --output text \
+            --query 'Listeners[?Port==`443`].ListenerArn | [0]')
+          echo "LISTENER=$LISTENER" >> "$GITHUB_ENV"
 
       - name: Switch API traffic to the new color
         run: |

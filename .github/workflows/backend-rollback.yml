@@ -18,7 +18,7 @@ concurrency: backend
 
 env:
   AWS_REGION: ap-south-1
-  LISTENER: ${{ vars.ALB_LISTENER_ARN }}
+  ROLE: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/ems-lab-gha-deploy
 
 jobs:
   rollback:
@@ -27,8 +27,15 @@ jobs:
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.ROLE }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Find the ALB listener (by name, so a rebuilt stack needs no new GitHub variables)
+        run: |
+          LB=$(aws elbv2 describe-load-balancers --names ems-lab-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text)
+          LISTENER=$(aws elbv2 describe-listeners --load-balancer-arn "$LB" --output text \
+            --query 'Listeners[?Port==`443`].ListenerArn | [0]')
+          echo "LISTENER=$LISTENER" >> "$GITHUB_ENV"
 
       - name: 1. Find live and previous color
         run: |
