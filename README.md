@@ -1,5 +1,7 @@
 #  Employee Management System (EMS)
 
+> **AWS deployment:** three-tier Blue/Green on AWS (console + Terraform + GitHub Actions). See **[DEPLOYMENT.md](DEPLOYMENT.md)**.
+
 A full-stack **Employee Management System (EMS)** built with modern technologies to manage employees, payroll, attendance, leave, performance, and reporting in a secure and scalable way.
 
 This project demonstrates **production-level architecture**, combining a robust backend API with a clean, responsive frontend.
